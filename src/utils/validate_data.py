@@ -1,7 +1,7 @@
 import great_expectations as ge
 from typing import Tuple, List
 
-def validade_telco_data(df) -> Tuple[bool, List[str]]:
+def validate_telco_data(df) -> Tuple[bool, List[str]]:
     """
     Comprehensive data validation for Telco Customer Churn dataset using Great Expectations.
     
