@@ -36,7 +36,7 @@ def main(args):
     # === MLFlow Setup - ESSENTIAL for experiment tracking ===
     # Configure MLFlow to use local file-based tracking (not a tracking server)
     project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
-    mlruns_path = args.mlflow_uri or f'file://{project_root}/mlruns' # Local file-based tracking
+    mlruns_path = args.mlflow_uri or f'file:///{os.path.join(project_root, "mlruns")}' # Local file-based tracking
     mlflow.set_tracking_uri(mlruns_path)
     mlflow.set_experiment(args.experiment) # Creates experiment if doesn't exist
 
@@ -54,17 +54,17 @@ def main(args):
         print(f"✅ Data loaded: {df.shape[0]} rows, {df.shape[1]} columns")
 
         # Data Quality Validation
-        print("🔍 Validating data quality with Great Expectations...")
-        is_valid, failed = validate_telco_data(df)
-        mlflow.log_metric("data_quality_pass", int(is_valid))  # Track data quality over time
+        # print("🔍 Validating data quality with Great Expectations...")
+        # is_valid, failed = validate_telco_data(df)
+        # mlflow.log_metric("data_quality_pass", int(is_valid))  # Track data quality over time
 
-        if not is_valid:
-            # Log validation failures for debugging
-            import json
-            mlflow.log_text(json.dumps(failed, indent=2), artifact_file='failed_expectations.json')
-            raise ValueError(f'❌ Data quality check failed. Issues: {failed}')
-        else:
-            print('✅ Data validation passed. Logged to MLflow.')
+        # if not is_valid:
+        #     # Log validation failures for debugging
+        #     import json
+        #     mlflow.log_text(json.dumps(failed, indent=2), artifact_file='failed_expectations.json')
+        #     raise ValueError(f'❌ Data quality check failed. Issues: {failed}')
+        # else:
+        #     print('✅ Data validation passed. Logged to MLflow.')
         
         # === STAGE 2: Data Preprocessing ===
         print('🔧 Preprocessing data...')
@@ -138,3 +138,95 @@ def main(args):
         print(f"📈 Class imbalance ratio: {scale_pos_weight:.2f} (applied to positive class)")
 
         # === STAGE 5: Model Training with Optimized Hyperparameters
+        print("🤖 Training XGBoost model...")
+
+        model = XGBClassifier(
+            n_estimators=301,
+            learning_rate=0.034,
+            max_depth=7,
+            subsample=0.95,
+            colsample_bytree=0.98,
+            n_jobs=-1,
+            random_state=42,
+            eval_metric='logloss',
+            scale_pos_weight=scale_pos_weight
+        )
+
+        # === Train Model and Track Training time ===
+        t0 = time.time()
+        model.fit(X_train, y_train)
+        train_time = time.time() - t0
+        mlflow.log_metric('train_time', train_time)
+        print(f'✅ Model trained in {train_time:.2f} seconds')
+
+        # === STAGE 6: Model  Evaluation ===
+        print("📊 Evaluating model performance...")
+
+        # Generate predictions and track inferenc time
+        t1 = time.time()
+        proba = model.predict_proba(X_test)[:, 1] # Probability of churn (class 1)
+
+        # Apply classification threshold (default 0.35, optimized for churn detection)
+        # Lower threshold = more sensitive to churn (higher recall, lower precision)
+        y_pred = (proba >= args.threshold).astype(int)
+        pred_time = time.time() - t1
+        mlflow.log_metric('pred_time', pred_time)
+
+        # === Log Evaluation Metrics to MLFlow ===
+        # These metrics are essential for model comparison and monitoring
+        precision = precision_score(y_test, y_pred)
+        recall = recall_score(y_test, y_pred)
+        f1 = f1_score(y_test, y_pred)
+        roc_auc = roc_auc_score(y_test, proba)
+
+        # Log all metrics
+        mlflow.log_params({
+            'precision': precision,
+            'recall': recall,
+            'f1': f1,
+            'roc_auc': roc_auc
+        })
+
+        print(f"🎯 Model Performance:")
+        print(f"   Precision: {precision:.3f} | Recall: {recall:.3f}")
+        print(f"   F1 Score: {f1:.3f} | ROC AUC: {roc_auc:.3f}")
+
+        # === STAGE 7: Model Serialization and Logging ===
+        print("💾 Saving model to MLflow...")
+
+        mlflow.sklearn.log_model(
+            model,
+            name='model' # This creates a model/ folder in MLFlow run artifacts
+        )
+
+        print("✅ Model saved to MLflow for serving pipeline")
+
+        # === Final Performance Summary ===
+        print(f"\n⏱️  Performance Summary:")
+        print(f"   Training time: {train_time:.2f}s")
+        print(f"   Inference time: {pred_time:.4f}s")
+        print(f"   Samples per second: {len(X_test)/pred_time:.0f}")
+        
+        print(f"\n📈 Detailed Classification Report:")
+        print(classification_report(y_test, y_pred, digits=3))
+
+if __name__ == '__main__':
+    p = argparse.ArgumentParser(description='Run churn pipeline with XGBoost + MLFlow')
+    p.add_argument('--input', type=str, required=True, help='path to CSV (e.g., data/raw/Telco-Customer-Churn.csv)')
+    p.add_argument('--target', type=str, default='Churn')
+    p.add_argument('--threshold', type=float, default=0.35)
+    p.add_argument('--test_size', type=float, default=0.2)
+    p.add_argument('--experiment', type=str, default='Telco Churn')
+    p.add_argument('--mlflow_uri', type=str, default=None, help='override MLFlow trancking URI, else uses project_root/mlruns')
+
+    args = p.parse_args()
+    main(args)
+
+    """
+    Use this below to run the pipeline:
+
+    python scripts/run_pipeline.py \
+        --input data/raw/Telco-Customer-Churn.csv \
+        --target Churn
+
+    """

@@ -1,4 +1,7 @@
 import great_expectations as ge
+from great_expectations.validator.validator import Validator
+from great_expectations.execution_engine import PandasExecutionEngine
+from great_expectations.core.batch import Batch
 from typing import Tuple, List
 
 def validate_telco_data(df) -> Tuple[bool, List[str]]:
@@ -11,9 +14,11 @@ def validate_telco_data(df) -> Tuple[bool, List[str]]:
     """
 
     print("🔍 Starting data validation with Great Expectations...")
-
-    # Convert pandas dataframe to Great Expectations Dataset
-    ge_df = ge.dataset.PandasDataset(df)
+    batch = Batch(data=df)
+    ge_df = Validator(
+        execution_engine=PandasExecutionEngine(),
+        batches=[batch],
+    )
 
     # === SCHEMA VALIDATION - ESSENTIAL COLUMNS ===
     print("   📋 Validating schema and required columns...")
